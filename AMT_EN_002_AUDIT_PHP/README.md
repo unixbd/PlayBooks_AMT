@@ -1,97 +1,75 @@
 # AMT_EN_002_AUDIT_PHP
 
-## Auditoría Automatizada de Vulnerabilidad Crítica en PHP (CERT-EU 2026-018)
+## Tablero de Validación y Consulta de Aplicabilidad de CVE PHP
 
-Este proyecto automatiza la auditoría e inventario de versiones de **PHP** en la infraestructura de servidores de **AMT (Linux y Windows)**, evaluando la exposición frente al boletín oficial de seguridad **[CERT-EU 2026-018](https://cert.europa.eu/publications/security-advisories/2026-018/)**.
+Este proyecto automatiza la **validación y consulta** de aplicabilidad de boletines de seguridad de **PHP** sobre la infraestructura de servidores de **AMT (Linux y Windows)**, generando una matriz por instancia de PHP (`Host CLI`, `PHP-FPM`, `FPM Pools`, `Apache mod_php`, `Plesk`, `LSAPI`, `Contenedores` e `IIS/Windows`) y un archivo CSV adjunto para análisis.
+
+> **Alcance:** Este tablero es exclusivamente de **validación y consulta** (no aplica cambios ni incluye instrucciones de mitigación; únicamente reporta la evidencia recolectada y el estado de aplicabilidad por CVE).
 
 ---
 
-### 1. Resumen de la Vulnerabilidad
+### 1. Boletines y Reglas por CVE
 
-El boletín **CERT-EU 2026-018** reporta dos vulnerabilidades críticas de **Ejecución Remota de Código (RCE)** sin autenticación:
+El catálogo de boletines se define en [`vars/boletines_php.yml`](vars/boletines_php.yml). Para cualquier instancia con versión **parcheada** (igual o superior al mínimo de su rama en el boletín correspondiente), el estado es **`NO APLICA`**. Para versiones **EOL (`< 8.2.0`)**, incluidas las de Plesk, todas las celdas se marcan como **`APLICA`** para indicar que requieren migración.
 
-* **CVE-2026-109618 (GHSA-w8hw-w9fx-j79w) - CVSS 9.2:** Corrupción de memoria durante la gestión de excepciones de memoria insuficiente (*Out of Memory - OOM*) provocada por `memory_limit` mediante `longjmp()`.
-* **CVE-2026-109619 (GHSA-6wmf-4rv5-p3rp) - CVSS 9.2:** Uso de estado global obsoleto (*Stale Global State*) que sobrevive a errores fatales de peticiones anteriores en procesos de trabajo (PHP-FPM, Apache mod_php, etc.).
-
-#### Versiones Afectadas y Parches Oficiales
-
-| Rama PHP | Versiones Vulnerables | Versión Segura (Con Parche) | Estado |
+| Boletín | CVE | Ramas | Regla de Aplicabilidad |
 | :--- | :--- | :--- | :--- |
-| **PHP 8.5** | Versiones anteriores a 8.5.12 | **>= 8.5.12** | Parche Oficial Disponible |
-| **PHP 8.4** | Versiones anteriores a 8.4.27 | **>= 8.4.27** | Parche Oficial Disponible |
-| **PHP 8.3** | Versiones anteriores a 8.3.36 | **>= 8.3.36** | Parche Oficial Disponible |
-| **PHP 8.2** | Versiones anteriores a 8.2.35 | **>= 8.2.35** | Parche Oficial Disponible |
-| **PHP <= 8.1** | Todas (8.1, 8.0, 7.x, 5.x) | N/A (Descontinuadas por PHP) | **CRÍTICO - Fin de ciclo de vida (EOL)** |
+| **[CERT-EU 2026-018](https://cert.europa.eu/publications/security-advisories/2026-018/)** *(mín. 8.2.35 / 8.3.36 / 8.4.27 / 8.5.12)* | **CVE-2026-109618** | 8.2–8.5 | Solo versión → `APLICA` |
+| | **CVE-2026-109619** | 8.2–8.5 | Solo versión → `APLICA` |
+| **[Boletín PHP 19-Nov-2026](https://www.php.net/archive/2026.php)** *(mín. 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13)* | **CVE-2026-129474** | 8.2–8.5 | `fatal_error_backtraces=1` y `zend.exception_ignore_args=0` → `APLICA`. Si `zend.exception_ignore_args=1` o `fatal_error_backtraces=0` → `NO APLICA (MITIGADO POR CONFIG)`. Si no se puede leer o es `NA` → `CONDICIONAL`. |
+| | **CVE-2026-129182** | 8.2–8.5 | Solo versión → `APLICA` |
+| | **CVE-2026-129496** | 8.2–8.5 | Solo versión → `APLICA` |
+| | **CVE-2026-129289** | 8.2–8.5 | `PHP_FPM` / `FPM_POOL` con `fastcgi_keep_conn on` o `enablereuse=on` → `CONDICIONAL`; sin reutilización → `NO APLICA (MITIGADO POR CONFIG)`. `LSAPI` / `CONTAINER` → `CONDICIONAL`. Resto (incl. IIS) → `NO APLICA`. |
+| | **CVE-2026-126714** | 8.2–8.5 | `session.save_handler=files` o `N/D` → `CONDICIONAL`. Otro handler → `NO APLICA (MITIGADO POR CONFIG)`. |
+| | **CVE-2026-115560** | 8.2–8.5 | `session.upload_progress.enabled=1` o `N/D` → `CONDICIONAL`. Con `0` → `NO APLICA (MITIGADO POR CONFIG)`. |
+| | **CVE-2026-129481** | 8.3–8.5 | Solo versión en ramas 8.3–8.5 → `APLICA`. En rama 8.2 → `NO APLICA`. |
 
 ---
 
-### 2. Estructura del Proyecto
+### 2. Definición de Estados
 
-```text
-PlayBooks_AMT/
-├── AMT_EN_002_AUDIT_PHP/
-│   ├── audit_vulnerabilidad_php.yml   # Playbook principal de auditoría
-│   ├── email_template.j2              # Plantilla Jinja2 de correo HTML con métricas y tabla
-│   └── README.md                      # Documentación del proyecto
-└── resources/
-    ├── img/
-    │   └── FirmaClaro.gif             # Firma institucional
-    └── templates/
-        └── mail/
-            ├── header.html            # Encabezado estándar institucional
-            └── footer.html            # Pie de correo institucional y avisos legales
-```
+| Estado en Matriz | Etiqueta en Correo | Significado |
+| :--- | :--- | :--- |
+| `APLICA` | `APLICA` (Rojo) | Versión vulnerable y condición de configuración confirmada (o rama EOL `< 8.2.0`). |
+| `CONDICIONAL` | `COND.` (Ámbar) | Versión vulnerable, pero la condición depende de la aplicación (*gadget chain*, `php://input`) o no se pudo leer el parámetro (`N/D` / `NA`). |
+| `MITIGADO` | `MITIG.` (Azul) | Versión vulnerable, pero la configuración leída demuestra que la condición no se cumple (`NO APLICA (MITIGADO POR CONFIG)`). |
+| `NO_APLICA` | `N/A` (Verde) | Versión con parche aplicado, rama fuera del alcance del CVE o vector que no aplica al SAPI. |
+| `ND` | `N/D` (Gris) | Versión no identificada (`Desconocida`), servidor sin PHP (`SIN_PHP`) o sin conectividad (`SIN_CONEXION`). |
 
 ---
 
-### 3. Criterios de Evaluación por Servidor
+### 3. Orígenes de Instancia y Método de Lectura
 
-| Condición Detectada | Estado en Reporte | Badge / Indicador | Dictamen / Acción |
-| :--- | :--- | :--- | :--- |
-| Sin binario de PHP | `NO_APLICA` | `NO (Sin PHP)` (Gris) | PHP no se encuentra instalado en el servidor ni en contenedores (Sin riesgo). |
-| Versión PHP con parche aplicado | `NO_VULNERABLE` | `NO VULNERABLE` (Verde) | Cumple con la versión mínima segura en host y contenedores (CERT-EU 2026-018). |
-| PHP 8.2 a 8.5 sin parche | `VULNERABLE` | `VULNERABLE` (Rojo) | Expuesto a CVE-2026-109618 / CVE-2026-109619 en host o contenedor. Requiere parche. |
-| PHP rama EOL (<= 8.1) | `VULNERABLE` | `VULNERABLE` (Rojo) | Versión descontinuada sin soporte en host o contenedor. Requiere actualización. |
-| Contenedor con PHP vulnerable | `VULNERABLE` | `VULNERABLE` (Rojo) | Host limpio pero contenedor Docker/Podman activo expuesto. Requiere parchar imagen. |
-| Falla SSH o WinRM | `SIN_CONEXION` | `SIN CONEXIÓN` (Naranja) | Error de conectividad al intentar evaluar el servidor. |
+* **`HOST_CLI` / `PLESK` / `WIN_CLI` / `WIN_PLESK` / `WIN_IIS`:** Ejecución directa de `php -r 'ini_get(...)'` sobre cada binario detectado (en Windows mediante archivo `.php` temporal y lectura de handlers FastCGI en `applicationHost.config` de IIS).
+* **`PHP_FPM` y `FPM_POOL`:** Ejecución de `php-fpm -i` para obtener los valores efectivos base de FPM (con su propio `php.ini` y `conf.d`), seguida de la lectura de los archivos de pool (`pool.d/*.conf` y `php-fpm.d/*.conf`) donde las directivas `php_admin_value`, `php_admin_flag`, `php_value` y `php_flag` sobrescriben la configuración base y generan una fila por pool.
+* **`APACHE_MODPHP`:** Lectura del `php.ini` y `conf.d` del SAPI `apache2` (Debian/Ubuntu) o `/etc/php.ini` + `/etc/php.d` (RHEL/CentOS cuando existe `libphp*.so`), tomando la última línea no comentada.
+* **`LSAPI`:** Detección de binarios `lsphp` y lectura mediante binario `php` hermano cuando está disponible.
+* **`CONTAINER`:** Inspección de contenedores activos Docker y Podman (`timeout 5`). En Linux lee versión y directivas vía `php -r`; en Windows lee únicamente versión.
 
----
-
-### 4. Variables de Ejecución en AWX / Ansible
-
-El playbook puede ejecutarse directamente o parametrizarse mediante **Extra Vars** en AWX:
-
-| Variable | Tipo | Valor por Defecto | Descripción |
-| :--- | :--- | :--- | :--- |
-| `target_hosts` | String | `'all'` | Grupo o lista de servidores a auditar. |
-| `email_smtp_host` | String | `'172.22.88.6'` | Servidor de retransmisión SMTP institucional. |
-| `email_smtp_port` | Entero | `25` | Puerto SMTP. |
-| `email_remitente` | String | `'amt@telmexla.net.co'` | Dirección de correo del remitente. |
-| `email_destinatarios` | String | `'middletierdatacente@claro.com.co'` | Destinatarios principales del reporte. |
-| `email_copia` | String | `''` | Destinatarios en copia (CC). |
-| `email_asunto` | String | `'Reporte de Auditoría - Vulnerabilidad Crítica PHP (CERT-EU 2026-018)'` | Asunto del correo. |
-| `enviar_correo` | Booleano | `true` | Permite activar o desactivar el envío del correo. |
-| `connect_timeout` | Entero | `10` | Timeout de conexión SSH / WinRM en segundos. |
-
-#### Ejemplo de Extra Vars en AWX:
-
-```yaml
----
-target_hosts: "linux_servers"
-email_destinatarios: "seguridad_amt@claro.com.co"
-email_copia: "operaciones_middleware@claro.com.co"
-enviar_correo: true
-```
+#### Limitaciones Conocidas
+* **Ejecución sin `sudo` (`become`):** Si el usuario de conexión no tiene permisos de lectura sobre un `php.ini` de Apache o un archivo de pool `.conf`, las directivas se marcan como `N/D` y las celdas dependientes pasan a `CONDICIONAL`.
+* **Contenedores Windows:** Solo se extrae la versión de PHP; las directivas `php.ini` quedan en `N/D`.
+* **Pools de PHP-FPM:** La ruta de `pool.d` / `php-fpm.d` se infiere a partir del directorio de `Loaded Configuration File` reportado por `php-fpm -i`.
 
 ---
 
-### 5. Características del Reporte por Correo
+### 4. Cómo Añadir un Nuevo Boletín
 
-* **Diseño Institucional:** Integra encabezado (`header.html`) y pie de página (`footer.html`) oficiales de Claro/AMT con aviso de confidencialidad legal y metadatos de Job ID, fecha y hora.
-* **Resumen Ejecutivo (KPIs):** Bloques con conteo total de servidores evaluados, vulnerables (alerta), seguros, no aplicables y sin conexión.
-* **Cuadro Detallado de Servidores:**
-  1. **Nombre de la Máquina:** Hostname e IP de gestión.
-  2. **Versión de SO:** Distribución Linux detectada (`/etc/os-release`, `redhat-release`) o Windows Server (PowerShell / CIM).
-  3. **Versión PHP:** Versión detectada (`php -v`) o "No instalado".
-  4. **¿Es Vulnerable?:** Badge visual de clasificación según los umbrales de CERT-EU 2026-018.
-  5. **Dictamen / Acción:** Recomendación específica de mitigación o actualización.
+Para incorporar un nuevo boletín de seguridad sin modificar la lógica del playbook ni las plantillas:
+1. Edita [`vars/boletines_php.yml`](vars/boletines_php.yml).
+2. Agrega una entrada bajo `boletines_php` con `id`, `nombre`, `url`, `min_versions` por rama y la lista `cves` indicando `id`, `ramas`, `regla` (`solo_version`, `ini_condicion`, `fpm_reuse`, `session_files`, `upload_progress`), `riesgo` y `titulo`.
+
+---
+
+### 5. Salida: Correo HTML y CSV Adjunto
+
+* **Correo HTML (`email_template.j2`):** Incluye KPIs globales, tabla de **Resumen por Boletín y CVE** (conteos por estado), leyenda de colores y la **Matriz de Aplicabilidad** agrupada por boletín. Los servidores `SIN_CONEXION` y `SIN_PHP` se muestran en una fila consolidada con su motivo.
+* **CSV Adjunto (`matriz_csv.j2`):** Archivo UTF-8 con BOM (`;` como delimitador, compatible con Excel) que contiene una fila por instancia con todas las columnas de servidor, configuración leída, estado textual completo por cada CVE, resumen y motivo.
+
+---
+
+### 6. Historial
+
+* **v3 (Tablero de Aplicabilidad):** Conversión a tablero de validación y consulta por instancia; catálogo extensible en `vars/boletines_php.yml`; lectura de configuración efectiva en `PHP-FPM`, pools, `Apache mod_php`, `Plesk`, `LSAPI`, `IIS` y contenedores; generación de matriz HTML y CSV adjunto.
+* **v2 (Boletín PHP 19-Nov-2026):** Incorporación de los 7 CVEs de noviembre 2026 y umbrales `8.2.36 / 8.3.37 / 8.4.28 / 8.5.13`.
+* **v1 (CERT-EU 2026-018):** Auditoría inicial para `CVE-2026-109618` y `CVE-2026-109619`.

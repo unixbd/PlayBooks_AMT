@@ -1,16 +1,18 @@
 ---
 # ==============================================================================
-# Playbook: Auditoría de Vulnerabilidad PHP (CERT-EU 2026-018)
-# CVEs: CVE-2026-109618 (OOM RCE) y CVE-2026-109619 (Stale Global State RCE)
+# Playbook: Tablero de Aplicabilidad de CVE PHP (Solo Consulta / Validación)
+# Boletines: CERT-EU 2026-018 y Boletín PHP 19-Nov-2026 (catálogo en vars/boletines_php.yml)
 # Proyecto: AMT_EN_002_AUDIT_PHP
 # Estandarizado con el lineamiento institucional de PlayBooks_AMT
 # Soporte Híbrido: Linux (SSH), Windows (WinRM / PS 2.0 Fallback) y Contenedores (Docker / Podman)
 # ==============================================================================
 
-- name: Auditoría de Vulnerabilidad Crítica PHP - Servidores AMT
+- name: Tablero de Aplicabilidad de CVE PHP - Servidores AMT
   hosts: "{{ target_hosts | default('all') }}"
   gather_facts: no
   ignore_unreachable: true
+  vars_files:
+    - "vars/boletines_php.yml"
   vars:
     # --------------------------------------------------------------------------
     # Configuración de Servidor de Correo (Sobrescribible via Extra Vars en AWX)
@@ -20,14 +22,14 @@
     email_from: "{{ email_remitente | default('amt@telmexla.net.co') }}"
     email_to: "{{ email_destinatarios | default('middletierdatacente@claro.com.co') }}"
     email_cc: "{{ email_copia | default('') }}"
-    email_subject: "{{ email_asunto | default('Reporte de Auditoría - Vulnerabilidad Crítica PHP (CERT-EU 2026-018)') }}"
+    email_subject: "{{ email_asunto | default('Tablero de Aplicabilidad de CVE PHP (CERT-EU 2026-018 / Boletín PHP 19-Nov-2026)') }}"
 
     # --------------------------------------------------------------------------
     # Metadatos del Reporte Institucional
     # --------------------------------------------------------------------------
-    actividad: "AUDITORÍA DE VULNERABILIDAD PHP (CERT-EU 2026-018)"
-    titulo_reporte: "Reporte de Seguridad PHP"
-    subtitulo_reporte: "Auditoría de Versiones y Exposición a CVE-2026-109618 / CVE-2026-109619 (Host y Contenedores)"
+    actividad: "TABLERO DE APLICABILIDAD DE CVE PHP (CERT-EU 2026-018 / Boletín PHP 19-Nov-2026)"
+    titulo_reporte: "Tablero de Aplicabilidad de CVE PHP"
+    subtitulo_reporte: "Validación y consulta de aplicabilidad por instancia (CERT-EU 2026-018 / Boletín PHP 19-Nov-2026)"
     area_nombre: "Área de Automatización y Middleware (AMT)"
 
     # Timeouts de conexión (segundos)
@@ -66,12 +68,9 @@
         host_conectado: false
         host_error_msg: "Sin conexion o credenciales no verificadas"
         host_so_desc: "{{ tipo_so }} (Sin Conexión)"
-        php_instalado: false
-        php_version: "N/D"
-        php_ruta: "N/D"
-        tiene_contenedores_php: false
-        contenedores_php_desc: "N/D"
-        estado_vulnerabilidad: "SIN_CONEXION"
+        instancias_php: []
+        fcgi_reuse: "NO"
+        fcgi_files: ""
         detalle_dictamen: "Fallo de conectividad o credenciales rechazadas al evaluar el servidor"
 
     # Validación SSH (Linux)
@@ -194,7 +193,7 @@
         - tipo_so == 'Linux'
         - host_conectado | bool
       block:
-        - name: Ejecutar inspeccion completa en Linux (SO, PHP y Contenedores)
+        - name: Ejecutar inspeccion completa en Linux (SO, Instancias PHP y Config)
           ansible.builtin.shell: |
             {% raw %}
             # 1. Sistema Operativo
@@ -208,51 +207,219 @@
             else
               OS_DESC=$(uname -s -r)
             fi
+            echo "SO|${OS_DESC}"
 
-            # 2. PHP en Host
+            PHPQ='echo PHP_VERSION,"|"; foreach(["zend.exception_ignore_args","fatal_error_backtraces","session.save_handler","session.upload_progress.enabled"] as $d){$v=ini_get($d); echo ($v===false?"NA":$v),"|";}'
+
+            emit_php_bin() {
+              _org="$1"
+              _bin="$2"
+              _out=$("$_bin" -r "$PHPQ" 2>/dev/null || true)
+              case "$_out" in
+                [0-9]*)
+                  _out="${_out%|}"
+                  echo "INST|${_org}|${_bin}|${_out}"
+                  ;;
+                *)
+                  _ver=$("$_bin" -v 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                  echo "INST|${_org}|${_bin}|${_ver:-Desconocida}|N/D|N/D|N/D|N/D"
+                  ;;
+              esac
+            }
+
+            # 2. HOST_CLI
             PHP_BIN=$(command -v php 2>/dev/null || which php 2>/dev/null || true)
             if [ -z "$PHP_BIN" ]; then
-              for p in /usr/bin/php /etc/alternatives/php /usr/bin/php[5-9]* /usr/local/bin/php /opt/rh/rh-php*/root/usr/bin/php /opt/lampp/bin/php /usr/sbin/php-fpm*; do
+              for p in /usr/bin/php /etc/alternatives/php /usr/bin/php[5-9]* /usr/local/bin/php /opt/rh/rh-php*/root/usr/bin/php /opt/lampp/bin/php; do
                 if [ -x "$p" ]; then
                   PHP_BIN="$p"
                   break
                 fi
               done
             fi
-
-            PHP_INFO="NO_INSTALADO||"
             if [ -n "$PHP_BIN" ] && [ -x "$PHP_BIN" ]; then
-              PHP_OUT=$("$PHP_BIN" -v 2>&1 | head -n 1)
-              PHP_INFO="SI_INSTALADO|${PHP_BIN}|${PHP_OUT}"
+              emit_php_bin "HOST_CLI" "$PHP_BIN"
             fi
 
-            # 3. PHP en Contenedores (Docker / Podman seguro con timeout)
-            CONT_INFO=""
+            # 3. PHP_FPM y FPM_POOL
+            FPM_SEEN=""
+            FPM_CANDS="$(command -v php-fpm 2>/dev/null || true)"
+            for fc in /usr/sbin/php-fpm* /opt/rh/rh-php*/root/usr/sbin/php-fpm /opt/remi/php*/root/usr/sbin/php-fpm /opt/plesk/php/*/sbin/php-fpm; do
+              if [ -x "$fc" ]; then
+                FPM_CANDS="${FPM_CANDS} $fc"
+              fi
+            done
+
+            fpm_get_val() {
+              _info="$1"
+              _dir="$2"
+              if [ -z "$_info" ]; then
+                echo "N/D"
+                return
+              fi
+              if printf '%s\n' "$_info" | grep -qE "^${_dir} =>"; then
+                printf '%s\n' "$_info" | grep -E "^${_dir} =>" | head -n 1 | awk -F' => ' '{print $2}' | sed -E 's/[[:space:]]*$//'
+              else
+                echo "NA"
+              fi
+            }
+
+            for f in $FPM_CANDS; do
+              [ -x "$f" ] || continue
+              rf=$(readlink -f "$f" 2>/dev/null || echo "$f")
+              case " $FPM_SEEN " in
+                *" $rf "*) continue ;;
+              esac
+              FPM_SEEN="$FPM_SEEN $rf"
+
+              fver=$("$f" -v 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              fver="${fver:-Desconocida}"
+              finfo=$("$f" -i 2>/dev/null || true)
+              b_eag=$(fpm_get_val "$finfo" "zend.exception_ignore_args")
+              b_feb=$(fpm_get_val "$finfo" "fatal_error_backtraces")
+              b_hnd=$(fpm_get_val "$finfo" "session.save_handler")
+              b_upl=$(fpm_get_val "$finfo" "session.upload_progress.enabled")
+              echo "INST|PHP_FPM|${f}|${fver}|${b_eag}|${b_feb}|${b_hnd}|${b_upl}"
+
+              fini=$(printf '%s\n' "$finfo" | grep -E '^Loaded Configuration File' | head -n 1 | awk -F' => ' '{print $2}' | sed -E 's/[[:space:]]*$//' || true)
+              if [ -n "$fini" ] && [ "$fini" != "(none)" ]; then
+                fdir=$(dirname "$fini")
+                for pf in "$fdir"/pool.d/*.conf "$fdir"/php-fpm.d/*.conf; do
+                  [ -f "$pf" ] || continue
+                  if [ ! -r "$pf" ]; then
+                    echo "INST|FPM_POOL|${pf}|${fver}|N/D|N/D|N/D|N/D"
+                    continue
+                  fi
+                  p_eag=$(grep -E '^[[:space:]]*php_(admin_)?(value|flag)\[zend\.exception_ignore_args\][[:space:]]*=' "$pf" 2>/dev/null | tail -n 1 | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' || true)
+                  p_feb=$(grep -E '^[[:space:]]*php_(admin_)?(value|flag)\[fatal_error_backtraces\][[:space:]]*=' "$pf" 2>/dev/null | tail -n 1 | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' || true)
+                  p_hnd=$(grep -E '^[[:space:]]*php_(admin_)?(value|flag)\[session\.save_handler\][[:space:]]*=' "$pf" 2>/dev/null | tail -n 1 | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' || true)
+                  p_upl=$(grep -E '^[[:space:]]*php_(admin_)?(value|flag)\[session\.upload_progress\.enabled\][[:space:]]*=' "$pf" 2>/dev/null | tail -n 1 | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' || true)
+                  echo "INST|FPM_POOL|${pf}|${fver}|${p_eag:-$b_eag}|${p_feb:-$b_feb}|${p_hnd:-$b_hnd}|${p_upl:-$b_upl}"
+                done
+              fi
+            done
+
+            # 4. APACHE_MODPHP
+            apache_ini_get() {
+              _ini="$1"
+              _confd="$2"
+              _dir="$3"
+              _def="$4"
+              _val=$(grep -hE "^[[:space:]]*${_dir}[[:space:]]*=" "$_ini" "$_confd"/*.ini 2>/dev/null | tail -n 1 | sed -E 's/^[^=]*=[[:space:]]*//; s/[";]//g; s/[[:space:]]*$//' || true)
+              echo "${_val:-$_def}"
+            }
+
+            for aini in /etc/php/*/apache2/php.ini; do
+              [ -f "$aini" ] || continue
+              arama=$(echo "$aini" | sed -E 's|^/etc/php/([^/]+)/apache2/php\.ini$|\1|')
+              aver=""
+              if [ -x "/usr/bin/php${arama}" ]; then
+                aver=$("/usr/bin/php${arama}" -r 'echo PHP_VERSION;' 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              fi
+              if [ -z "$aver" ] && command -v dpkg-query >/dev/null 2>&1; then
+                aver=$(dpkg-query -W -f='${Version}' "libapache2-mod-php${arama}" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              fi
+              aver="${aver:-Desconocida}"
+              if [ ! -r "$aini" ]; then
+                echo "INST|APACHE_MODPHP|${aini}|${aver}|N/D|N/D|N/D|N/D"
+              else
+                aconfd="$(dirname "$aini")/conf.d"
+                def_feb="NA"
+                case "$arama" in 8.5*) def_feb="1" ;; esac
+                a_eag=$(apache_ini_get "$aini" "$aconfd" "zend.exception_ignore_args" "0")
+                a_feb=$(apache_ini_get "$aini" "$aconfd" "fatal_error_backtraces" "$def_feb")
+                a_hnd=$(apache_ini_get "$aini" "$aconfd" "session.save_handler" "files")
+                a_upl=$(apache_ini_get "$aini" "$aconfd" "session.upload_progress.enabled" "1")
+                echo "INST|APACHE_MODPHP|${aini}|${aver}|${a_eag}|${a_feb}|${a_hnd}|${a_upl}"
+              fi
+            done
+
+            if ls /etc/httpd/modules/libphp*.so >/dev/null 2>&1 && [ -f /etc/php.ini ]; then
+              rver=$(rpm -q --qf '%{VERSION}' php 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              rver="${rver:-Desconocida}"
+              if [ ! -r /etc/php.ini ]; then
+                echo "INST|APACHE_MODPHP|/etc/php.ini|${rver}|N/D|N/D|N/D|N/D"
+              else
+                def_feb="NA"
+                case "$rver" in 8.5.*) def_feb="1" ;; esac
+                a_eag=$(apache_ini_get "/etc/php.ini" "/etc/php.d" "zend.exception_ignore_args" "0")
+                a_feb=$(apache_ini_get "/etc/php.ini" "/etc/php.d" "fatal_error_backtraces" "$def_feb")
+                a_hnd=$(apache_ini_get "/etc/php.ini" "/etc/php.d" "session.save_handler" "files")
+                a_upl=$(apache_ini_get "/etc/php.ini" "/etc/php.d" "session.upload_progress.enabled" "1")
+                echo "INST|APACHE_MODPHP|/etc/php.ini|${rver}|${a_eag}|${a_feb}|${a_hnd}|${a_upl}"
+              fi
+            fi
+
+            # 5. PLESK
+            for pbin in /opt/plesk/php/*/bin/php; do
+              [ -x "$pbin" ] && emit_php_bin "PLESK" "$pbin"
+            done
+
+            # 6. LSAPI
+            for lbin in /usr/local/lsws/lsphp*/bin/lsphp /opt/alt/php*/usr/bin/lsphp; do
+              [ -x "$lbin" ] || continue
+              lver=$("$lbin" -v 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              lphp="$(dirname "$lbin")/php"
+              if [ -x "$lphp" ]; then
+                lout=$("$lphp" -r "$PHPQ" 2>/dev/null || true)
+                case "$lout" in
+                  [0-9]*)
+                    echo "INST|LSAPI|${lbin}|${lout%|}"
+                    continue
+                    ;;
+                esac
+              fi
+              echo "INST|LSAPI|${lbin}|${lver:-Desconocida}|N/D|N/D|N/D|N/D"
+            done
+
+            # 7. CONTAINER (Docker / Podman)
             if command -v docker >/dev/null 2>&1; then
               D_IDS=$(timeout 5 docker ps -q 2>/dev/null || true)
               for cid in $D_IDS; do
-                cphp=$(timeout 5 docker exec "$cid" php -v 2>/dev/null | head -n 1 || true)
-                if [ -n "$cphp" ]; then
-                  cname=$(docker inspect -f '{{.Name}}' "$cid" 2>/dev/null | sed 's/^\///' || echo "$cid")
-                  cimg=$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || echo "img")
-                  CONT_INFO="${CONT_INFO}[Docker:${cname} (${cimg}) -> ${cphp}]; "
-                fi
+                cout=$(timeout 5 docker exec "$cid" php -r "$PHPQ" 2>/dev/null || true)
+                cname=$(docker inspect -f '{{.Name}}' "$cid" 2>/dev/null | sed 's/^\///' || echo "$cid")
+                cimg=$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || echo "img")
+                case "$cout" in
+                  [0-9]*)
+                    echo "INST|CONTAINER|Docker:${cname} (${cimg})|${cout%|}"
+                    ;;
+                  *)
+                    cphp=$(timeout 5 docker exec "$cid" php -v 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                    if [ -n "$cphp" ]; then
+                      echo "INST|CONTAINER|Docker:${cname} (${cimg})|${cphp}|N/D|N/D|N/D|N/D"
+                    fi
+                    ;;
+                esac
               done
             fi
 
             if command -v podman >/dev/null 2>&1; then
               P_IDS=$(timeout 5 podman ps -q 2>/dev/null || true)
               for cid in $P_IDS; do
-                cphp=$(timeout 5 podman exec "$cid" php -v 2>/dev/null | head -n 1 || true)
-                if [ -n "$cphp" ]; then
-                  cname=$(podman inspect -f '{{.Name}}' "$cid" 2>/dev/null | sed 's/^\///' || echo "$cid")
-                  cimg=$(podman inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || echo "img")
-                  CONT_INFO="${CONT_INFO}[Podman:${cname} (${cimg}) -> ${cphp}]; "
-                fi
+                cout=$(timeout 5 podman exec "$cid" php -r "$PHPQ" 2>/dev/null || true)
+                cname=$(podman inspect -f '{{.Name}}' "$cid" 2>/dev/null | sed 's/^\///' || echo "$cid")
+                cimg=$(podman inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || echo "img")
+                case "$cout" in
+                  [0-9]*)
+                    echo "INST|CONTAINER|Podman:${cname} (${cimg})|${cout%|}"
+                    ;;
+                  *)
+                    cphp=$(timeout 5 podman exec "$cid" php -v 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                    if [ -n "$cphp" ]; then
+                      echo "INST|CONTAINER|Podman:${cname} (${cimg})|${cphp}|N/D|N/D|N/D|N/D"
+                    fi
+                    ;;
+                esac
               done
             fi
 
-            echo "SO:${OS_DESC}|PHP:${PHP_INFO}|CONT:${CONT_INFO:-NINGUNO}"
+            # 8. Detección de reutilización FastCGI (NGINX / Apache)
+            FCGI_FILES=$(grep -rElis 'fastcgi_keep_conn[[:space:]]+on|enablereuse=on' /etc/nginx /etc/httpd /etc/apache2 2>/dev/null | head -n 3 | tr '\n' ' ' || true)
+            if [ -n "$FCGI_FILES" ]; then
+              echo "FCGI|SI|${FCGI_FILES}"
+            else
+              echo "FCGI|NO|"
+            fi
             {% endraw %}
           vars:
             ansible_connection: ssh
@@ -267,30 +434,22 @@
           changed_when: false
           ignore_errors: true
           ignore_unreachable: true
-          timeout: 45
+          timeout: 90
 
         - name: Validar si la inspeccion en Linux fue exitosa
           ansible.builtin.set_fact:
-            linux_audit_ok: "{{ linux_audit_raw is defined and (linux_audit_raw is not failed) and (linux_audit_raw is not unreachable) and (linux_audit_raw.stdout_lines is defined) and (linux_audit_raw.stdout_lines | length > 0) and ('SO:' in linux_audit_raw.stdout_lines[0]) }}"
+            linux_audit_ok: "{{ linux_audit_raw is defined and (linux_audit_raw is not failed) and (linux_audit_raw is not unreachable) and (linux_audit_raw.stdout_lines is defined) and ((linux_audit_raw.stdout_lines | select('match', '^SO\\|') | list | length) > 0) }}"
 
         - name: Procesar variables capturadas de Linux
           when: linux_audit_ok | bool
           ansible.builtin.set_fact:
-            host_so_desc: "{{ linux_audit_raw.stdout_lines[0].split('|')[0] | regex_replace('^SO:', '') | trim }}"
-            php_status_line: "{{ linux_audit_raw.stdout_lines[0].split('|')[1:4] | join('|') | regex_replace('^PHP:', '') | trim }}"
-            containers_php_raw: "{{ linux_audit_raw.stdout_lines[0].split('|')[4:] | join('|') | regex_replace('^CONT:', '') | trim }}"
+            audit_lines: "{{ linux_audit_raw.stdout_lines }}"
 
         - name: Marcar servidor Linux como inalcanzable si fallo la auditoria
           when: not (linux_audit_ok | bool)
           ansible.builtin.set_fact:
             host_conectado: false
-            estado_vulnerabilidad: "SIN_CONEXION"
             host_so_desc: "Linux (Sin Conexión)"
-            php_instalado: false
-            php_version: "N/D"
-            php_ruta: "N/D"
-            tiene_contenedores_php: false
-            contenedores_php_desc: "N/D"
             detalle_dictamen: "{{ 'Error de conectividad SSH durante auditoría: ' ~ (linux_audit_raw.msg | default('Timeout o sesión terminada')) }}"
 
     # --------------------------------------------------------------------------
@@ -312,53 +471,109 @@
               $osInfo = Get-WmiObject Win32_OperatingSystem -ErrorAction SilentlyContinue
             }
             $osName = if ($osInfo) { "$($osInfo.Caption) ($($osInfo.Version))" } else { "Windows Server" }
+            Write-Output "SO|$osName"
 
-            # 2. PHP en Host
-            $phpCmd = Get-Command php.exe -ErrorAction SilentlyContinue
-            $phpPath = $null
-            if ($phpCmd) {
-              $phpPath = $phpCmd.Source
-            } else {
-              $commonPaths = @(
-                "C:\php\php.exe",
-                "C:\xampp\php\php.exe",
-                "C:\tools\php\php.exe",
-                "C:\Program Files\PHP\php.exe",
-                "C:\Program Files (x86)\PHP\php.exe"
-              )
-              foreach ($p in $commonPaths) {
-                if (Test-Path $p) {
-                  $phpPath = $p
-                  break
-                }
+            # 2. Script temporal PHP para evitar problemas de comillas en PS 5.1
+            $tmp = Join-Path $env:TEMP ("amtq_" + [guid]::NewGuid() + ".php")
+            Set-Content -Path $tmp -Value '<?php echo PHP_VERSION,"|"; foreach(array("zend.exception_ignore_args","fatal_error_backtraces","session.save_handler","session.upload_progress.enabled") as $d){$v=ini_get($d); echo ($v===false?"NA":$v),"|";}' -Encoding ASCII
+
+            $seen = @{}
+            $candidates = @()
+
+            # WIN_CLI
+            foreach ($cmdName in @('php.exe', 'php-cgi.exe')) {
+              $cmdObj = Get-Command $cmdName -ErrorAction SilentlyContinue
+              if ($cmdObj -and $cmdObj.Source) {
+                $candidates += @{ Origen = 'WIN_CLI'; Path = $cmdObj.Source }
+              }
+            }
+            $commonPaths = @(
+              "C:\php\php.exe",
+              "C:\xampp\php\php.exe",
+              "C:\tools\php\php.exe",
+              "C:\Program Files\PHP\php.exe",
+              "C:\Program Files (x86)\PHP\php.exe"
+            )
+            foreach ($p in $commonPaths) {
+              if (Test-Path $p) {
+                $candidates += @{ Origen = 'WIN_CLI'; Path = $p }
               }
             }
 
-            $phpLine = if ($phpPath) {
-              $v = (& $phpPath -v | Select-Object -First 1)
-              "SI_INSTALADO|$phpPath|$v"
-            } else {
-              "NO_INSTALADO||"
+            # WIN_PLESK
+            $pleskBins = Get-ChildItem 'C:\Program Files (x86)\Plesk\Additional\*\php.exe','C:\Program Files (x86)\Plesk\Additional\*\php-cgi.exe' -ErrorAction SilentlyContinue
+            if ($pleskBins) {
+              foreach ($pb in $pleskBins) {
+                $candidates += @{ Origen = 'WIN_PLESK'; Path = $pb.FullName }
+              }
             }
 
+            # WIN_IIS (applicationHost.config)
+            $appHost = 'C:\Windows\System32\inetsrv\config\applicationHost.config'
+            if (Test-Path $appHost) {
+              try {
+                [xml]$xmlCfg = Get-Content $appHost -ErrorAction Stop
+                $fcgiApps = $xmlCfg.configuration.'system.webServer'.fastCgi.application
+                if ($fcgiApps) {
+                  foreach ($app in $fcgiApps) {
+                    if ($app.fullPath -and ($app.fullPath -match 'php')) {
+                      $candidates += @{ Origen = 'WIN_IIS'; Path = $app.fullPath }
+                    }
+                  }
+                }
+              } catch {}
+            }
+
+            foreach ($c in $candidates) {
+              $p = $c.Path
+              if (-not (Test-Path $p)) { continue }
+              $k = $p.ToLowerInvariant()
+              if ($seen.ContainsKey($k)) { continue }
+              $seen[$k] = $true
+
+              $runner = $p
+              if ($p -match 'php-cgi\.exe$') {
+                $sib = Join-Path (Split-Path $p -Parent) 'php.exe'
+                if (Test-Path $sib) { $runner = $sib } else { $runner = $null }
+              }
+
+              $out = $null
+              if ($runner) {
+                $out = (& $runner -f $tmp 2>$null | Select-Object -First 1)
+              }
+              if ($out -and ($out -match '^[0-9]+')) {
+                $outClean = $out.TrimEnd('|')
+                Write-Output "INST|$($c.Origen)|$p|$outClean"
+              } else {
+                $vOut = (& $p -v 2>$null | Select-Object -First 1)
+                $ver = 'Desconocida'
+                if ($vOut -match 'PHP (\d+\.\d+\.\d+)') { $ver = $Matches[1] }
+                Write-Output "INST|$($c.Origen)|$p|$ver|N/D|N/D|N/D|N/D"
+              }
+            }
+
+            Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+
             # 3. Contenedores Windows (Docker)
-            $cAudit = ""
             if (Get-Command docker.exe -ErrorAction SilentlyContinue) {
               $cids = docker ps -q 2>$null
               if ($cids) {
                 foreach ($cid in $cids) {
-                  $cphp = (docker exec $cid php -v 2>$null | Select-Object -First 1)
-                  if ($cphp) {
+                  $cver = (docker exec $cid php -r "echo PHP_VERSION;" 2>$null | Select-Object -First 1)
+                  if (-not $cver) {
+                    $cphp = (docker exec $cid php -v 2>$null | Select-Object -First 1)
+                    if ($cphp -match 'PHP (\d+\.\d+\.\d+)') { $cver = $Matches[1] }
+                  }
+                  if ($cver) {
                     $cname = (docker inspect -f "{{.Name}}" $cid 2>$null).TrimStart('/')
                     $cimg = docker inspect -f "{{.Config.Image}}" $cid 2>$null
-                    $cAudit += "[Docker:$cname ($cimg) -> $cphp]; "
+                    Write-Output "INST|CONTAINER|Docker:$cname ($cimg)|$cver|N/D|N/D|N/D|N/D"
                   }
                 }
               }
             }
-            if (-not $cAudit) { $cAudit = "NINGUNO" }
 
-            Write-Output "SO:$osName|PHP:$phpLine|CONT:$cAudit"
+            Write-Output "FCGI|NO|"
             {% endraw %}
           vars:
             ansible_connection: winrm
@@ -371,10 +586,10 @@
           changed_when: false
           ignore_errors: true
           ignore_unreachable: true
-          timeout: 45
+          timeout: 90
 
         - name: Fallback CMD nativo para PowerShell 2.0 (Windows)
-          when: (win_audit_raw is failed) or (win_audit_raw is unreachable) or (win_audit_raw.stdout_lines is not defined) or (win_audit_raw.stdout_lines | length == 0) or ('SO:' not in (win_audit_raw.stdout_lines[0] | default('')))
+          when: (win_audit_raw is failed) or (win_audit_raw is unreachable) or (win_audit_raw.stdout_lines is not defined) or ((win_audit_raw.stdout_lines | select('match', '^SO\\|') | list | length) == 0)
           ansible.builtin.raw: 'cmd.exe /c ver & where php.exe 2>nul || (for %i in (C:\php\php.exe C:\tools\php\php.exe C:\xampp\php\php.exe "C:\Program Files\PHP\php.exe") do @if exist "%~i" echo %~i)'
           vars:
             ansible_connection: winrm
@@ -389,24 +604,25 @@
 
         - name: Evaluar si alguna auditoria en Windows fue exitosa
           ansible.builtin.set_fact:
-            win_shell_ok: "{{ win_audit_raw is defined and (win_audit_raw is not failed) and (win_audit_raw is not unreachable) and (win_audit_raw.stdout_lines is defined) and (win_audit_raw.stdout_lines | length > 0) and ('SO:' in win_audit_raw.stdout_lines[0]) }}"
+            win_shell_ok: "{{ win_audit_raw is defined and (win_audit_raw is not failed) and (win_audit_raw is not unreachable) and (win_audit_raw.stdout_lines is defined) and ((win_audit_raw.stdout_lines | select('match', '^SO\\|') | list | length) > 0) }}"
             win_raw_ok: "{{ win_raw_fallback is defined and (win_raw_fallback is not failed) and (win_raw_fallback is not unreachable) and (win_raw_fallback.stdout_lines is defined) and (win_raw_fallback.stdout_lines | length > 0) }}"
 
         - name: Procesar variables desde win_shell
           when: win_shell_ok | bool
           ansible.builtin.set_fact:
-            host_so_desc: "{{ win_audit_raw.stdout_lines[0].split('|')[0] | regex_replace('^SO:', '') | trim }}"
-            php_status_line: "{{ win_audit_raw.stdout_lines[0].split('|')[1:4] | join('|') | regex_replace('^PHP:', '') | trim }}"
-            containers_php_raw: "{{ win_audit_raw.stdout_lines[0].split('|')[4:] | join('|') | regex_replace('^CONT:', '') | trim }}"
+            audit_lines: "{{ win_audit_raw.stdout_lines }}"
 
         - name: Procesar variables desde fallback CMD
           when:
             - not (win_shell_ok | bool)
             - win_raw_ok | bool
           ansible.builtin.set_fact:
-            host_so_desc: "{{ (win_raw_fallback.stdout_lines | select('search', 'Microsoft Windows') | list | first) | default('Windows Server (Legacy PS 2.0)') }}"
-            php_status_line: "{{ 'SI_INSTALADO|' ~ (win_raw_fallback.stdout_lines | select('search', 'php.exe') | list | first) ~ '|PHP' if (win_raw_fallback.stdout_lines is defined and win_raw_fallback.stdout_lines | select('search', 'php.exe') | list | length > 0) else 'NO_INSTALADO||' }}"
-            containers_php_raw: "NINGUNO"
+            audit_lines: >-
+              {%- set out = ['SO|' ~ ((win_raw_fallback.stdout_lines | select('search', 'Microsoft Windows') | list | first) | default('Windows Server (Legacy PS 2.0)')), 'FCGI|NO|'] -%}
+              {%- for p in (win_raw_fallback.stdout_lines | select('search', 'php\.exe') | list) -%}
+              {%- set _ = out.append('INST|WIN_CLI|' ~ (p | trim) ~ '|Desconocida|N/D|N/D|N/D|N/D') -%}
+              {%- endfor -%}
+              {{ out }}
 
         - name: Marcar servidor Windows como inalcanzable si fallaron todos los metodos
           when:
@@ -414,13 +630,7 @@
             - not (win_raw_ok | bool)
           ansible.builtin.set_fact:
             host_conectado: false
-            estado_vulnerabilidad: "SIN_CONEXION"
             host_so_desc: "Windows (Sin Conexión)"
-            php_instalado: false
-            php_version: "N/D"
-            php_ruta: "N/D"
-            tiene_contenedores_php: false
-            contenedores_php_desc: "N/D"
             detalle_dictamen: >-
               {{
                 'Error de autenticación WinRM: credenciales rechazadas por el servidor (NTLM)'
@@ -434,145 +644,218 @@
               }}
 
     # --------------------------------------------------------------------------
-    # 5. EVALUACIÓN DE VULNERABILIDAD SEGÚN CERT-EU 2026-018
+    # 5. PARSEO DE INSTANCIAS Y EVALUACIÓN DE APLICABILIDAD (MATRIZ)
     # --------------------------------------------------------------------------
-    - name: Procesar version de PHP en Host
+    - name: Parsear lineas de auditoria en instancias PHP
       when: host_conectado | bool
       ansible.builtin.set_fact:
-        php_instalado: "{{ (php_status_line | default('')).split('|')[0] == 'SI_INSTALADO' }}"
-        php_ruta: "{{ (php_status_line.split('|')[1] | default('N/A')) if (php_status_line | default('')).split('|')[0] == 'SI_INSTALADO' else 'N/A' }}"
-        php_version_raw: "{{ (php_status_line.split('|')[2] | default('')) if (php_status_line | default('')).split('|')[0] == 'SI_INSTALADO' else '' }}"
+        host_so_desc: "{{ (audit_lines | select('match', '^SO\\|') | list | first | default('SO|' ~ tipo_so)).split('|', 1)[1] | trim }}"
+        fcgi_reuse: "{{ (audit_lines | select('match', '^FCGI\\|') | list | first | default('FCGI|NO|')).split('|')[1] | trim }}"
+        fcgi_files: "{{ ((audit_lines | select('match', '^FCGI\\|') | list | first | default('FCGI|NO|')).split('|') + [''])[2] | trim }}"
+        instancias_php: >-
+          {%- set out = [] -%}
+          {%- for l in (audit_lines | select('match', '^INST\\|') | list) -%}
+          {%- set p = (l ~ '||||||||').split('|') -%}
+          {%- set _ = out.append({
+            'origen': p[1] | trim,
+            'ref': p[2] | trim,
+            'version': (p[3] | trim) or 'Desconocida',
+            'eag': p[4] | trim,
+            'feb': p[5] | trim,
+            'handler': p[6] | trim,
+            'upload': p[7] | trim
+          }) -%}
+          {%- endfor -%}
+          {{ out }}
 
-    - name: Extraer numero de version semantica de PHP en Host
-      when: host_conectado | bool
+    - name: Evaluar matriz de aplicabilidad de CVE por instancia
       ansible.builtin.set_fact:
-        php_version: >-
-          {{
-            'No instalado' if (not php_instalado)
-            else (
-              (php_version_raw | regex_replace('^.*?PHP\s+([0-9]+(?:\.[0-9]+)+).*$', '\1'))
-              if ('PHP' in (php_version_raw | default('')) and (php_version_raw | regex_search('[0-9]')))
-              else 'Desconocida'
-            )
-          }}
-
-    - name: Evaluar PHP en Contenedores si existen
-      when: host_conectado | bool
-      ansible.builtin.set_fact:
-        tiene_contenedores_php: "{{ containers_php_raw is defined and containers_php_raw != 'NINGUNO' and containers_php_raw | length > 0 }}"
-        contenedores_php_desc: "{{ containers_php_raw if (containers_php_raw is defined and containers_php_raw != 'NINGUNO' and containers_php_raw | length > 0) else 'Sin contenedores con PHP' }}"
-
-    - name: Determinar si algun contenedor ejecuta PHP vulnerable
-      when: host_conectado | bool
-      ansible.builtin.set_fact:
-        contenedor_php_vuln: >-
-          {{
-            true if (
-              tiene_contenedores_php and (
-                'PHP 5.' in containers_php_raw or
-                'PHP 7.' in containers_php_raw or
-                'PHP 8.0.' in containers_php_raw or
-                'PHP 8.1.' in containers_php_raw or
-                'PHP 8.2.' in containers_php_raw or
-                'PHP 8.3.' in containers_php_raw or
-                'PHP 8.4.' in containers_php_raw
-              )
-            ) else false
-          }}
-
-    - name: Clasificar estado del Host segun umbrales CERT-EU 2026-018
-      when: host_conectado | bool
-      ansible.builtin.set_fact:
-        host_es_vulnerable: >-
-          {{
-            false if (not php_instalado)
-            else (
-              false if (
-                php_version != 'Desconocida' and (
-                  (php_version is version('8.5.12', '>=')) or
-                  (php_version is version('8.4.27', '>=') and php_version is version('8.5.0', '<')) or
-                  (php_version is version('8.3.36', '>=') and php_version is version('8.4.0', '<')) or
-                  (php_version is version('8.2.35', '>=') and php_version is version('8.3.0', '<'))
-                )
-              )
-              else (
-                false if php_version == 'Desconocida' else true
-              )
-            )
-          }}
-        host_version_desconocida: "{{ php_instalado and php_version == 'Desconocida' }}"
-
-    - name: Consolidar estado final del servidor
-      when: host_conectado | bool
-      ansible.builtin.set_fact:
-        estado_vulnerabilidad: >-
-          {{
-            'VULNERABLE' if (host_es_vulnerable or contenedor_php_vuln)
-            else (
-              'REVISION_MANUAL' if host_version_desconocida
-              else (
-                'NO_VULNERABLE' if (php_instalado or tiene_contenedores_php)
-                else 'NO_APLICA'
-              )
-            )
-          }}
-        detalle_dictamen: >-
-          {{
-            (
-              'CRÍTICO: Vulnerable en Host (' ~ php_version ~ ') y Contenedores (' ~ contenedores_php_desc ~ ')'
-              if (host_es_vulnerable and contenedor_php_vuln)
-              else (
-                'CRÍTICO: Contenedor vulnerable detectado: ' ~ contenedores_php_desc
-                if contenedor_php_vuln
-                else (
-                  'CRÍTICO: Versión vulnerable en Host (PHP ' ~ php_version ~ ') - CVE-2026-109618/19'
-                  if host_es_vulnerable
-                  else (
-                    'ADVERTENCIA: PHP instalado (' ~ php_ruta ~ ') con versión no identificada. Requiere revisión manual.'
-                    if host_version_desconocida
-                    else (
-                      'Versión segura con parche aplicado (Host: PHP ' ~ php_version ~ (', Contenedores: ' ~ contenedores_php_desc if tiene_contenedores_php else '') ~ ')'
-                      if (php_instalado or tiene_contenedores_php)
-                      else 'PHP no se encuentra instalado en el servidor ni en contenedores (Sin riesgo)'
-                    )
-                  )
-                )
-              )
-            )
-          }}
+        matriz_php: >-
+          {%- set rows = [] -%}
+          {%- set nb = {'1':'1','on':'1','true':'1','yes':'1','0':'0','off':'0','false':'0','no':'0','':'0'} -%}
+          {%- set ip = ansible_host | default(inventory_hostname) -%}
+          {%- if not (host_conectado | bool) -%}
+            {%- set _ = rows.append({
+              'servidor': inventory_hostname,
+              'ip': ip,
+              'so': host_so_desc,
+              'origen': '-',
+              'ref': '-',
+              'version': 'N/D',
+              'eol': false,
+              'eag': 'N/D',
+              'feb': 'N/D',
+              'handler': 'N/D',
+              'upload': 'N/D',
+              'fcgi': 'N/D',
+              'estados': {},
+              'resumen': 'SIN_CONEXION',
+              'motivo': detalle_dictamen
+            }) -%}
+          {%- elif (instancias_php | default([]) | length) == 0 -%}
+            {%- set _ = rows.append({
+              'servidor': inventory_hostname,
+              'ip': ip,
+              'so': host_so_desc,
+              'origen': '-',
+              'ref': '-',
+              'version': 'No instalado',
+              'eol': false,
+              'eag': 'N/D',
+              'feb': 'N/D',
+              'handler': 'N/D',
+              'upload': 'N/D',
+              'fcgi': fcgi_reuse,
+              'estados': {},
+              'resumen': 'SIN_PHP',
+              'motivo': 'PHP no detectado en host, servicios, Plesk ni contenedores'
+            }) -%}
+          {%- else -%}
+            {%- for i in instancias_php -%}
+              {%- set vv = i.version | regex_search('^[0-9]+\.[0-9]+\.[0-9]+') -%}
+              {%- set known = vv is not none and vv != '' -%}
+              {%- set br = (vv.split('.')[0:2] | join('.')) if known else '' -%}
+              {%- set eol = known and (vv is version(php_eol_below, '<')) -%}
+              {%- set eag = 'ND' if i.eag == 'N/D' else ('NA' if i.eag == 'NA' else nb.get(i.eag | lower, 'ND')) -%}
+              {%- set feb = 'ND' if i.feb == 'N/D' else ('NA' if i.feb == 'NA' else nb.get(i.feb | lower, 'ND')) -%}
+              {%- set upl = 'ND' if i.upload in ['N/D', 'NA'] else nb.get(i.upload | lower, 'ND') -%}
+              {%- set hnd = 'ND' if i.handler in ['N/D', 'NA', ''] else (i.handler | lower) -%}
+              {%- set est = {} -%}
+              {%- for b in boletines_php -%}
+                {%- for c in b.cves -%}
+                  {%- if not known -%}
+                    {%- set e = 'ND' -%}
+                  {%- elif eol -%}
+                    {%- set e = 'APLICA' -%}
+                  {%- elif br not in c.ramas -%}
+                    {%- set e = 'NO_APLICA' -%}
+                  {%- elif vv is version(b.min_versions[br], '>=') -%}
+                    {%- set e = 'NO_APLICA' -%}
+                  {%- elif c.regla == 'solo_version' -%}
+                    {%- set e = 'APLICA' -%}
+                  {%- elif c.regla == 'ini_condicion' -%}
+                    {%- if eag in ['ND', 'NA'] or feb == 'ND' -%}
+                      {%- set e = 'CONDICIONAL' -%}
+                    {%- elif eag == '1' -%}
+                      {%- set e = 'MITIGADO' -%}
+                    {%- elif feb == '1' -%}
+                      {%- set e = 'APLICA' -%}
+                    {%- elif feb == 'NA' -%}
+                      {%- set e = 'CONDICIONAL' -%}
+                    {%- else -%}
+                      {%- set e = 'MITIGADO' -%}
+                    {%- endif -%}
+                  {%- elif c.regla == 'fpm_reuse' -%}
+                    {%- if i.origen in ['LSAPI', 'CONTAINER'] -%}
+                      {%- set e = 'CONDICIONAL' -%}
+                    {%- elif i.origen in ['PHP_FPM', 'FPM_POOL'] -%}
+                      {%- set e = 'CONDICIONAL' if fcgi_reuse == 'SI' else 'MITIGADO' -%}
+                    {%- else -%}
+                      {%- set e = 'NO_APLICA' -%}
+                    {%- endif -%}
+                  {%- elif c.regla == 'session_files' -%}
+                    {%- set e = 'CONDICIONAL' if hnd in ['files', 'ND'] else 'MITIGADO' -%}
+                  {%- elif c.regla == 'upload_progress' -%}
+                    {%- set e = 'MITIGADO' if upl == '0' else 'CONDICIONAL' -%}
+                  {%- else -%}
+                    {%- set e = 'ND' -%}
+                  {%- endif -%}
+                  {%- set _ = est.update({c.id: e}) -%}
+                {%- endfor -%}
+              {%- endfor -%}
+              {%- set vals = est.values() | list -%}
+              {%- set res = 'APLICA' if 'APLICA' in vals else ('CONDICIONAL' if 'CONDICIONAL' in vals else ('ND' if not known else 'NO_APLICA')) -%}
+              {%- set _ = rows.append({
+                'servidor': inventory_hostname,
+                'ip': ip,
+                'so': host_so_desc,
+                'origen': i.origen,
+                'ref': i.ref,
+                'version': i.version,
+                'eol': eol,
+                'eag': i.eag,
+                'feb': i.feb,
+                'handler': i.handler,
+                'upload': i.upload,
+                'fcgi': (fcgi_reuse ~ ((' ' ~ fcgi_files) if fcgi_reuse == 'SI' else '')),
+                'estados': est,
+                'resumen': res,
+                'motivo': ('Rama EOL sin soporte oficial (requiere migración)' if eol else ('Versión no identificada' if not known else ''))
+              }) -%}
+            {%- endfor -%}
+          {%- endif -%}
+          {{ rows }}
 
     # --------------------------------------------------------------------------
     # 6. CONSOLIDACIÓN DE RESULTADOS GLOBALES Y MÉTRICAS
     # --------------------------------------------------------------------------
-    - name: Consolidar metricas globales de la auditoria
+    - name: Consolidar matriz global y metricas de la auditoria
       ansible.builtin.set_fact:
-        total_evaluados: "{{ ansible_play_hosts_all | length | int }}"
-        total_vulnerables: "{{ (ansible_play_hosts_all | map('extract', hostvars, 'estado_vulnerabilidad') | select('defined') | select('equalto', 'VULNERABLE') | list | length) | int }}"
-        total_no_vulnerables: "{{ (ansible_play_hosts_all | map('extract', hostvars, 'estado_vulnerabilidad') | select('defined') | select('equalto', 'NO_VULNERABLE') | list | length) | int }}"
-        total_no_aplica: "{{ (ansible_play_hosts_all | map('extract', hostvars, 'estado_vulnerabilidad') | select('defined') | select('equalto', 'NO_APLICA') | list | length) | int }}"
-        total_sin_conexion: "{{ (ansible_play_hosts_all | map('extract', hostvars, 'estado_vulnerabilidad') | select('defined') | select('equalto', 'SIN_CONEXION') | list | length) | int }}"
-        total_con_php: "{{ (ansible_play_hosts_all | map('extract', hostvars, 'php_instalado') | select('defined') | select('equalto', true) | list | length) | int }}"
-        total_con_contenedores_php: "{{ (ansible_play_hosts_all | map('extract', hostvars, 'tiene_contenedores_php') | select('defined') | select('equalto', true) | list | length) | int }}"
+        matriz_global: "{{ ansible_play_hosts_all | map('extract', hostvars, 'matriz_php') | select('defined') | flatten(levels=1) }}"
       run_once: true
 
-    - name: Mostrar resumen de la auditoria en logs
+    - name: Calcular metricas globales sobre la matriz
+      ansible.builtin.set_fact:
+        instancias_eval: "{{ matriz_global | rejectattr('origen', 'equalto', '-') | list }}"
+        total_servidores: "{{ ansible_play_hosts_all | length | int }}"
+        total_instancias: "{{ (matriz_global | rejectattr('origen', 'equalto', '-') | list | length) | int }}"
+        total_inst_aplica: "{{ (matriz_global | selectattr('resumen', 'equalto', 'APLICA') | list | length) | int }}"
+        total_inst_condicional: "{{ (matriz_global | selectattr('resumen', 'equalto', 'CONDICIONAL') | list | length) | int }}"
+        total_inst_no_aplica: "{{ (matriz_global | selectattr('resumen', 'equalto', 'NO_APLICA') | list | length) | int }}"
+        total_inst_eol: "{{ (matriz_global | selectattr('eol', 'equalto', true) | list | length) | int }}"
+        total_sin_conexion: "{{ (matriz_global | selectattr('resumen', 'equalto', 'SIN_CONEXION') | list | length) | int }}"
+        total_sin_php: "{{ (matriz_global | selectattr('resumen', 'equalto', 'SIN_PHP') | list | length) | int }}"
+      run_once: true
+
+    - name: Mostrar resumen de aplicabilidad en logs
       ansible.builtin.debug:
-        msg:
-          - "================ RESUMEN AUDITORIA PHP (CERT-EU 2026-018) ================"
-          - "Total Servidores Evaluados      : {{ total_evaluados }}"
-          - "Servidores con PHP en Host      : {{ total_con_php }}"
-          - "Servidores con PHP Contenedores : {{ total_con_contenedores_php }}"
-          - "Servidores VULNERABLES          : {{ total_vulnerables }}"
-          - "Servidores No Vulnerables       : {{ total_no_vulnerables }}"
-          - "Servidores Sin PHP (No Aplica)  : {{ total_no_aplica }}"
-          - "Servidores Sin Conexión         : {{ total_sin_conexion }}"
-          - "=========================================================================="
+        msg: >-
+          {%- set lines = [
+            '================ TABLERO APLICABILIDAD CVE PHP ================',
+            'Total Servidores Evaluados : ' ~ total_servidores,
+            'Total Instancias PHP       : ' ~ total_instancias,
+            'Instancias con APLICA      : ' ~ total_inst_aplica,
+            'Instancias CONDICIONAL     : ' ~ total_inst_condicional,
+            'Instancias NO APLICA       : ' ~ total_inst_no_aplica,
+            'Instancias Rama EOL        : ' ~ total_inst_eol,
+            'Servidores Sin PHP         : ' ~ total_sin_php,
+            'Servidores Sin Conexion    : ' ~ total_sin_conexion,
+            '--- Conteo por CVE (APLICA / CONDICIONAL) ---'
+          ] -%}
+          {%- for b in boletines_php -%}
+            {%- for c in b.cves -%}
+              {%- set ns = namespace(ap=0, co=0) -%}
+              {%- for r in instancias_eval -%}
+                {%- set st = (r.estados | default({})).get(c.id, 'ND') -%}
+                {%- if st == 'APLICA' -%}{%- set ns.ap = ns.ap + 1 -%}{%- endif -%}
+                {%- if st == 'CONDICIONAL' -%}{%- set ns.co = ns.co + 1 -%}{%- endif -%}
+              {%- endfor -%}
+              {%- set _ = lines.append(b.nombre ~ ' | ' ~ c.id ~ ': APLICA=' ~ ns.ap ~ ', CONDICIONAL=' ~ ns.co) -%}
+            {%- endfor -%}
+          {%- endfor -%}
+          {%- set _ = lines.append('============================================================') -%}
+          {{ lines }}
       run_once: true
 
     # --------------------------------------------------------------------------
-    # 7. ENVÍO DE REPORTE POR CORREO ELECTRÓNICO (SOLO TABLA EN CUERPO HTML)
+    # 7. GENERACIÓN DE CSV Y ENVÍO DE REPORTE POR CORREO ELECTRÓNICO
     # --------------------------------------------------------------------------
-    - name: Enviar correo institucional con tabla de auditoria
+    - name: Definir ruta temporal del archivo CSV
+      ansible.builtin.set_fact:
+        csv_path: "{{ (lookup('env', 'TMPDIR') or '/tmp') ~ '/reporte_cve_php_' ~ (awx_job_id | default(tower_job_id) | default('manual')) ~ '_' ~ (ansible_date_time.epoch | default('0')) ~ '.csv' }}"
+      delegate_to: localhost
+      run_once: true
+
+    - name: Generar archivo CSV de la matriz
+      ansible.builtin.template:
+        src: "matriz_csv.j2"
+        dest: "{{ csv_path }}"
+      delegate_to: localhost
+      run_once: true
+      ignore_errors: true
+      register: csv_result
+
+    - name: Enviar correo institucional con tablero de aplicabilidad y CSV adjunto
       become: false
       community.general.mail:
         host: "{{ email_host }}"
@@ -583,16 +866,9 @@
         from: "{{ email_from }}"
         to: "{{ email_to }}"
         cc: "{{ email_cc if (email_cc is defined and email_cc | length > 0) else omit }}"
+        attach: "{{ [csv_path] if (csv_result is succeeded) else omit }}"
       delegate_to: localhost
       run_once: true
-      vars:
-        total_evaluados: "{{ total_evaluados }}"
-        total_vulnerables: "{{ total_vulnerables }}"
-        total_no_vulnerables: "{{ total_no_vulnerables }}"
-        total_no_aplica: "{{ total_no_aplica }}"
-        total_sin_conexion: "{{ total_sin_conexion }}"
-        total_con_php: "{{ total_con_php }}"
-        total_con_contenedores_php: "{{ total_con_contenedores_php }}"
       when:
         - email_to is defined
         - email_to | length > 0
@@ -600,11 +876,19 @@
       ignore_errors: true
       register: envio_correo_result
 
+    - name: Eliminar archivo CSV temporal
+      ansible.builtin.file:
+        path: "{{ csv_path }}"
+        state: absent
+      delegate_to: localhost
+      run_once: true
+      ignore_errors: true
+
     - name: Notificar estado del envio de correo
       ansible.builtin.debug:
         msg: >-
           {{
-            'Correo de auditoría enviado exitosamente a ' ~ email_to
+            'Correo de tablero de aplicabilidad enviado exitosamente a ' ~ email_to
             if (envio_correo_result is defined and envio_correo_result is not failed)
             else 'Aviso: No se pudo enviar el correo o envio_correo está desactivado (' ~ (envio_correo_result.msg | default('Sin detalles')) ~ ')'
           }}

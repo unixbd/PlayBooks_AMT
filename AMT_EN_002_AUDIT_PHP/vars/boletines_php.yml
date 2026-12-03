@@ -1,0 +1,22 @@
+---
+php_eol_below: '8.2.0'          # versiones < esta = rama EOL => APLICA en todos los CVE
+boletines_php:
+  - id: CERT-EU-2026-018
+    nombre: "CERT-EU 2026-018"
+    url: "https://cert.europa.eu/publications/security-advisories/2026-018/"
+    min_versions: {'8.2': '8.2.35', '8.3': '8.3.36', '8.4': '8.4.27', '8.5': '8.5.12'}
+    cves:
+      - {id: CVE-2026-109618, ramas: ['8.2','8.3','8.4','8.5'], regla: solo_version, riesgo: "RCE", titulo: "Corrupción de memoria en manejo OOM (memory_limit/longjmp)"}
+      - {id: CVE-2026-109619, ramas: ['8.2','8.3','8.4','8.5'], regla: solo_version, riesgo: "RCE", titulo: "Estado global obsoleto tras error fatal"}
+  - id: PHP-2026-11-19
+    nombre: "Boletín PHP 19-Nov-2026"
+    url: "https://www.php.net/archive/2026.php"
+    min_versions: {'8.2': '8.2.36', '8.3': '8.3.37', '8.4': '8.4.28', '8.5': '8.5.13'}
+    cves:
+      - {id: CVE-2026-129474, ramas: ['8.2','8.3','8.4','8.5'], regla: ini_condicion, riesgo: "RCE", titulo: "Engine: fatal_error_backtraces=1 + zend.exception_ignore_args=0"}
+      - {id: CVE-2026-129182, ramas: ['8.2','8.3','8.4','8.5'], regla: solo_version, riesgo: "Error fatal en shutdown", titulo: "Engine: restauración memory_limit/zlib output en shutdown"}
+      - {id: CVE-2026-129496, ramas: ['8.2','8.3','8.4','8.5'], regla: solo_version, riesgo: "Ejecución de código", titulo: "Uso de memoria liberada (UAF)"}
+      - {id: CVE-2026-129289, ramas: ['8.2','8.3','8.4','8.5'], regla: fpm_reuse, riesgo: "Contrabando de solicitudes", titulo: "PHP-FPM FastCGI con reutilización de conexiones / LSAPI"}
+      - {id: CVE-2026-126714, ramas: ['8.2','8.3','8.4','8.5'], regla: session_files, riesgo: "Ejecución de código", titulo: "Sesiones (handler files) con escritura interrumpida + gadget chain"}
+      - {id: CVE-2026-115560, ramas: ['8.2','8.3','8.4','8.5'], regla: upload_progress, riesgo: "Validación de entrada incorrecta", titulo: "session upload progress con sesiones compartidas + gadget chain"}
+      - {id: CVE-2026-129481, ramas: ['8.3','8.4','8.5'], regla: solo_version, riesgo: "Error fatal en limpieza de sesión", titulo: "Sesiones: error fatal en callback de limpieza"}

@@ -1,0 +1,19 @@
+{{ '\ufeff' }}Servidor;IP;SO;Origen;Referencia;Version;Rama EOL;zend.exception_ignore_args;fatal_error_backtraces;session.save_handler;session.upload_progress.enabled;FastCGI reuse{% for b in boletines_php %}{% for c in b.cves %};{{ b.nombre }} {{ c.id }}{% endfor %}{% endfor %};Resumen;Motivo
+{% set estado_txt = {'APLICA': 'APLICA', 'CONDICIONAL': 'CONDICIONAL', 'MITIGADO': 'NO APLICA (MITIGADO POR CONFIG)', 'NO_APLICA': 'NO APLICA', 'ND': 'N/D'} %}
+{% for row in matriz_global %}
+{%- set srv = (row.servidor | default('') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set ip = (row.ip | default('') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set so = (row.so | default('') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set org = (row.origen | default('') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set ref = (row.ref | default('') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set ver = (row.version | default('') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set eol_s = 'SI' if (row.eol | default(false)) else 'NO' -%}
+{%- set eag = (row.eag | default('N/D') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set feb = (row.feb | default('N/D') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set hnd = (row.handler | default('N/D') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set upl = (row.upload | default('N/D') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set fcgi = (row.fcgi | default('N/D') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set res = (row.resumen | default('N/D') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{%- set mot = (row.motivo | default('') | string) | replace(';', ',') | replace('\n', ' ') | replace('\r', ' ') -%}
+{{ srv }};{{ ip }};{{ so }};{{ org }};{{ ref }};{{ ver }};{{ eol_s }};{{ eag }};{{ feb }};{{ hnd }};{{ upl }};{{ fcgi }}{% for b in boletines_php %}{% for c in b.cves %};{{ estado_txt.get((row.estados | default({})).get(c.id, 'ND'), 'N/D') }}{% endfor %}{% endfor %};{{ res }};{{ mot }}
+{% endfor %}

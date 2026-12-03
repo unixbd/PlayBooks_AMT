@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ titulo_reporte | default('Tablero Interactivo de Aplicabilidad CVE PHP – AMT') }}</title>
+  <style>
+    :root {
+      --claro-red: #da291c;
+      --claro-dark: #b11f16;
+      --bg: #f3f4f6;
+      --card: #ffffff;
+      --text: #111827;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .topbar {
+      background: linear-gradient(135deg, var(--claro-red), var(--claro-dark));
+      color: #fff;
+      padding: 18px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+    }
+    .topbar h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    .topbar p { margin: 4px 0 0; font-size: 13px; opacity: 0.92; }
+    .topbar .meta { text-align: right; font-size: 12px; opacity: 0.95; }
+    .container { max-width: 1440px; margin: 20px auto; padding: 0 18px 36px; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      cursor: pointer;
+      transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+    }
+    .kpi:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.06); }
+    .kpi.active { border-color: var(--claro-red); box-shadow: 0 0 0 2px rgba(218,41,28,0.18); }
+    .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 700; }
+    .kpi .val { font-size: 26px; font-weight: 800; margin-top: 4px; }
+    .c-gray { color: #374151; }
+    .c-blue { color: #1e3a8a; }
+    .c-red { color: #c5221f; }
+    .c-amber { color: #b06000; }
+    .c-eol { color: #7f1d1d; }
+    .c-muted { color: #6b7280; }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 18px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+      border-bottom: 2px solid var(--claro-red);
+      padding-bottom: 6px;
+    }
+    .panel-header h2 {
+      margin: 0;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #1f2937;
+    }
+    .links a {
+      color: var(--claro-red);
+      font-weight: 600;
+      text-decoration: none;
+      font-size: 12px;
+      margin-left: 12px;
+    }
+    .links a:hover { text-decoration: underline; }
+
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .filters input[type="text"], .filters select {
+      padding: 7px 10px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: 13px;
+      background: #fff;
+      color: var(--text);
+    }
+    .filters input[type="text"] { min-width: 240px; flex: 1; }
+    .filters label.chk {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+    }
+    .btn {
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: 1px solid #d1d5db;
+      background: #f9fafb;
+      color: #374151;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: #f3f4f6; }
+    .btn-primary {
+      background: var(--claro-red);
+      color: #fff;
+      border-color: var(--claro-dark);
+    }
+    .btn-primary:hover { background: var(--claro-dark); }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 11px;
+      color: #374151;
+      margin-bottom: 12px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .st-APLICA { background: #fce8e6; color: #c5221f; border: 1px solid #fad2cf; }
+    .st-CONDICIONAL { background: #fef7e0; color: #b06000; border: 1px solid #fce8b2; }
+    .st-MITIGADO { background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
+    .st-NO_APLICA { background: #e6f4ea; color: #137333; border: 1px solid #ceead6; }
+    .st-ND, .st-SIN_CONEXION, .st-SIN_PHP { background: #f1f3f4; color: #5f6368; border: 1px solid #dadce0; }
+    .st-EOL { background: #7f1d1d; color: #ffffff; border: 1px solid #450a0a; }
+
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+    table { border-collapse: collapse; width: 100%; font-size: 12px; }
+    th {
+      background: var(--claro-red);
+      color: #fff;
+      padding: 8px 8px;
+      border: 1px solid var(--claro-dark);
+      text-align: center;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+      user-select: none;
+    }
+    th.sortable { cursor: pointer; }
+    th.sortable:hover { background: var(--claro-dark); }
+    td {
+      padding: 7px 8px;
+      border: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    tbody tr:nth-child(even) { background: #f9fafb; }
+    tbody tr:hover { background: #fef2f2; }
+    tr.cve-row { cursor: pointer; }
+    tr.cve-row.selected { background: #fef7e0 !important; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
+    .sub { font-size: 10px; color: var(--muted); }
+    .count-bar { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .footer { text-align: center; font-size: 11px; color: var(--muted); margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <h1>{{ titulo_reporte | default('Tablero de Aplicabilidad de CVE PHP') }}</h1>
+      <p>{{ subtitulo_reporte | default('Validación y consulta por instancia (solo consulta, sin mitigación)') }} &mdash; {{ area_nombre | default('AMT') }}</p>
+    </div>
+    <div class="meta">
+      <div><strong>JOB ID:</strong> {{ awx_job_id | default(tower_job_id) | default('N/D') }}</div>
+      <div>{{ ansible_date_time.date | default(ansible_date_time.iso8601[:10] | default('')) }} {{ ansible_date_time.time | default('') }}</div>
+    </div>
+  </div>
+
+  <div class="container">
+    <!-- KPIs interactivos -->
+    <div class="kpis">
+      <div class="kpi active" data-kpi="ALL" onclick="filterByKpi('ALL', this)">
+        <div class="label">Servidores Evaluados</div>
+        <div class="val c-gray">{{ total_servidores | default(0) }}</div>
+      </div>
+      <div class="kpi" data-kpi="INST" onclick="filterByKpi('INST', this)">
+        <div class="label">Instancias PHP</div>
+        <div class="val c-blue">{{ total_instancias | default(0) }}</div>
+      </div>
+      <div class="kpi" data-kpi="APLICA" onclick="filterByKpi('APLICA', this)">
+        <div class="label">Instancias APLICA</div>
+        <div class="val c-red">{{ total_inst_aplica | default(0) }}</div>
+      </div>
+      <div class="kpi" data-kpi="CONDICIONAL" onclick="filterByKpi('CONDICIONAL', this)">
+        <div class="label">Instancias CONDICIONAL</div>
+        <div class="val c-amber">{{ total_inst_condicional | default(0) }}</div>
+      </div>
+      <div class="kpi" data-kpi="EOL" onclick="filterByKpi('EOL', this)">
+        <div class="label">Instancias Rama EOL</div>
+        <div class="val c-eol">{{ total_inst_eol | default(0) }}</div>
+      </div>
+      <div class="kpi" data-kpi="UNREACH" onclick="filterByKpi('UNREACH', this)">
+        <div class="label">Sin Conexión / Sin PHP</div>
+        <div class="val c-muted">{{ (total_sin_conexion | default(0) | int) + (total_sin_php | default(0) | int) }}</div>
+      </div>
+    </div>
+
+    <!-- Resumen por Boletín y CVE -->
+    <div class="panel">
+      <div class="panel-header">
+        <h2>Resumen por Boletín y CVE <span style="font-weight:normal;font-size:11px;color:#6b7280;text-transform:none;">(clic en una fila para filtrar la matriz por ese CVE)</span></h2>
+        <div class="links">
+          {% for b in (boletines_php | default([])) %}
+            <a href="{{ b.url }}" target="_blank" rel="noopener">{{ b.nombre }} &#8599;</a>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="cveSummaryTable">
+          <thead>
+            <tr>
+              <th style="text-align:left;">Boletín</th>
+              <th style="text-align:left;">CVE</th>
+              <th style="text-align:left;">Título</th>
+              <th style="text-align:left;">Riesgo</th>
+              <th>Ramas</th>
+              <th>#APLICA</th>
+              <th>#CONDICIONAL</th>
+              <th>#MITIGADO</th>
+              <th>#NO APLICA</th>
+              <th>#N/D</th>
+            </tr>
+          </thead>
+          <tbody id="cveSummaryBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Matriz Interactiva -->
+    <div class="panel">
+      <div class="panel-header">
+        <h2>Matriz de Aplicabilidad por Instancia de PHP</h2>
+        <span class="count-bar" id="countBar">Mostrando 0 de 0 filas</span>
+      </div>
+
+      <div class="legend">
+        <span><span class="badge st-APLICA">APLICA</span> Versión vulnerable + condición cumplida (o rama EOL)</span>
+        <span><span class="badge st-CONDICIONAL">COND.</span> Condición no verificable / pendiente validar en app</span>
+        <span><span class="badge st-MITIGADO">MITIG.</span> No aplica (mitigado por configuración)</span>
+        <span><span class="badge st-NO_APLICA">N/A</span> No aplica (parcheada o fuera de alcance)</span>
+        <span><span class="badge st-ND">N/D</span> Sin datos</span>
+      </div>
+
+      <div class="filters">
+        <input type="text" id="fSearch" placeholder="Buscar servidor, IP, SO, ruta, versión o motivo..." oninput="renderMatrix()">
+        <select id="fBoletin" onchange="renderMatrix()">
+          <option value="ALL">Boletín: Todos</option>
+        </select>
+        <select id="fResumen" onchange="renderMatrix()">
+          <option value="ALL">Resumen: Todos</option>
+          <option value="APLICA">APLICA</option>
+          <option value="CONDICIONAL">CONDICIONAL</option>
+          <option value="NO_APLICA">NO_APLICA</option>
+          <option value="SIN_PHP">SIN_PHP</option>
+          <option value="SIN_CONEXION">SIN_CONEXION</option>
+        </select>
+        <select id="fOrigen" onchange="renderMatrix()">
+          <option value="ALL">Origen: Todos</option>
+        </select>
+        <label class="chk"><input type="checkbox" id="fEol" onchange="renderMatrix()"> Solo EOL</label>
+        <button class="btn" type="button" onclick="resetFilters()">Limpiar filtros</button>
+        <button class="btn btn-primary" type="button" onclick="exportFilteredCsv()">Exportar vista CSV</button>
+      </div>
+
+      <div class="table-wrap">
+        <table id="matrixTable">
+          <thead id="matrixHead"></thead>
+          <tbody id="matrixBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="footer">
+      Reporte de validación y consulta generado automáticamente por {{ area_nombre | default('AMT') }} &mdash; Comunicación Celular S.A. Comcel S.A.
+    </div>
+  </div>
+
+  <script>
+    const BOLETINES = {{ boletines_php | default([]) | tojson }};
+    const MATRIZ = {{ matriz_global | default([]) | tojson }};
+
+    let selectedCve = null;
+    let sortCol = null;
+    let sortAsc = true;
+
+    const LABELS = {
+      'APLICA': 'APLICA',
+      'CONDICIONAL': 'COND.',
+      'MITIGADO': 'MITIG.',
+      'NO_APLICA': 'N/A',
+      'ND': 'N/D'
+    };
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function initControls() {
+      const fBol = document.getElementById('fBoletin');
+      BOLETINES.forEach(b => {
+        const opt = document.createElement('option');
+        opt.value = b.id;
+        opt.textContent = 'Boletín: ' + b.nombre;
+        fBol.appendChild(opt);
+      });
+
+      const origenes = [...new Set(MATRIZ.map(r => r.origen).filter(o => o && o !== '-'))].sort();
+      const fOrg = document.getElementById('fOrigen');
+      origenes.forEach(o => {
+        const opt = document.createElement('option');
+        opt.value = o;
+        opt.textContent = 'Origen: ' + o;
+        fOrg.appendChild(opt);
+      });
+    }
+
+    function renderCveSummary() {
+      const tbody = document.getElementById('cveSummaryBody');
+      const insts = MATRIZ.filter(r => r.origen !== '-');
+      let html = '';
+      BOLETINES.forEach(b => {
+        b.cves.forEach(c => {
+          let ap = 0, co = 0, mi = 0, na = 0, nd = 0;
+          insts.forEach(r => {
+            const st = (r.estados && r.estados[c.id]) || 'ND';
+            if (st === 'APLICA') ap++;
+            else if (st === 'CONDICIONAL') co++;
+            else if (st === 'MITIGADO') mi++;
+            else if (st === 'NO_APLICA') na++;
+            else nd++;
+          });
+          const selCls = selectedCve === c.id ? ' selected' : '';
+          html += `<tr class="cve-row${selCls}" onclick="toggleCveFilter('${esc(c.id)}')">
+            <td><strong>${esc(b.nombre)}</strong></td>
+            <td class="mono"><strong>${esc(c.id)}</strong></td>
+            <td>${esc(c.titulo)}</td>
+            <td>${esc(c.riesgo)}</td>
+            <td style="text-align:center;">${esc(c.ramas.join(', '))}</td>
+            <td style="text-align:center;font-weight:700;color:#c5221f;">${ap}</td>
+            <td style="text-align:center;font-weight:700;color:#b06000;">${co}</td>
+            <td style="text-align:center;font-weight:700;color:#1e40af;">${mi}</td>
+            <td style="text-align:center;font-weight:700;color:#137333;">${na}</td>
+            <td style="text-align:center;color:#5f6368;">${nd}</td>
+          </tr>`;
+        });
+      });
+      tbody.innerHTML = html;
+    }
+
+    function toggleCveFilter(cveId) {
+      selectedCve = (selectedCve === cveId) ? null : cveId;
+      renderCveSummary();
+      renderMatrix();
+    }
+
+    function filterByKpi(mode, el) {
+      document.querySelectorAll('.kpi').forEach(k => k.classList.remove('active'));
+      if (el) el.classList.add('active');
+      document.getElementById('fResumen').value = 'ALL';
+      document.getElementById('fEol').checked = false;
+      document.getElementById('fOrigen').value = 'ALL';
+      selectedCve = null;
+      if (mode === 'APLICA') document.getElementById('fResumen').value = 'APLICA';
+      else if (mode === 'CONDICIONAL') document.getElementById('fResumen').value = 'CONDICIONAL';
+      else if (mode === 'EOL') document.getElementById('fEol').checked = true;
+      else if (mode === 'UNREACH') document.getElementById('fResumen').value = 'UNREACH_GROUP';
+      else if (mode === 'INST') document.getElementById('fResumen').value = 'INST_ONLY';
+      renderCveSummary();
+      renderMatrix();
+    }
+
+    function resetFilters() {
+      document.getElementById('fSearch').value = '';
+      document.getElementById('fBoletin').value = 'ALL';
+      document.getElementById('fResumen').value = 'ALL';
+      document.getElementById('fOrigen').value = 'ALL';
+      document.getElementById('fEol').checked = false;
+      selectedCve = null;
+      document.querySelectorAll('.kpi').forEach(k => k.classList.toggle('active', k.dataset.kpi === 'ALL'));
+      renderCveSummary();
+      renderMatrix();
+    }
+
+    function getFilteredRows() {
+      const q = document.getElementById('fSearch').value.trim().toLowerCase();
+      const resFilter = document.getElementById('fResumen').value;
+      const orgFilter = document.getElementById('fOrigen').value;
+      const eolOnly = document.getElementById('fEol').checked;
+
+      let rows = MATRIZ.filter(r => {
+        if (resFilter === 'UNREACH_GROUP') {
+          if (r.resumen !== 'SIN_CONEXION' && r.resumen !== 'SIN_PHP') return false;
+        } else if (resFilter === 'INST_ONLY') {
+          if (r.origen === '-') return false;
+        } else if (resFilter !== 'ALL' && r.resumen !== resFilter) {
+          return false;
+        }
+        if (orgFilter !== 'ALL' && r.origen !== orgFilter) return false;
+        if (eolOnly && !r.eol) return false;
+        if (selectedCve) {
+          const st = r.estados && r.estados[selectedCve];
+          if (st !== 'APLICA' && st !== 'CONDICIONAL') return false;
+        }
+        if (q) {
+          const hay = [r.servidor, r.ip, r.so, r.origen, r.ref, r.version, r.motivo, r.resumen].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (sortCol) {
+        rows = [...rows].sort((a, b) => {
+          const va = String(a[sortCol] ?? '').toLowerCase();
+          const vb = String(b[sortCol] ?? '').toLowerCase();
+          return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
+        });
+      }
+      return rows;
+    }
+
+    function sortBy(col) {
+      if (sortCol === col) sortAsc = !sortAsc;
+      else { sortCol = col; sortAsc = true; }
+      renderMatrix();
+    }
+
+    function renderMatrix() {
+      const bolFilter = document.getElementById('fBoletin').value;
+      const activeBol = bolFilter === 'ALL' ? BOLETINES : BOLETINES.filter(b => b.id === bolFilter);
+      const totalCves = activeBol.reduce((acc, b) => acc + b.cves.length, 0);
+
+      // Header
+      let h1 = `<tr>
+        <th rowspan="2" class="sortable" style="text-align:left;" onclick="sortBy('servidor')">Servidor</th>
+        <th rowspan="2" class="sortable" style="text-align:left;" onclick="sortBy('origen')">Origen / Referencia</th>
+        <th rowspan="2" class="sortable" onclick="sortBy('version')">Versión</th>
+        <th rowspan="2" style="text-align:left;">Config</th>`;
+      activeBol.forEach(b => {
+        h1 += `<th colspan="${b.cves.length}">${esc(b.nombre)}</th>`;
+      });
+      h1 += `<th rowspan="2" class="sortable" onclick="sortBy('resumen')">Resumen</th></tr>`;
+
+      let h2 = '<tr>';
+      activeBol.forEach(b => {
+        b.cves.forEach(c => {
+          const mark = selectedCve === c.id ? ' style="background:#7f1d1d;"' : '';
+          h2 += `<th${mark} title="${esc(c.id + ': ' + c.titulo)}">${esc(c.id.replace('CVE-', ''))}</th>`;
+        });
+      });
+      h2 += '</tr>';
+      document.getElementById('matrixHead').innerHTML = h1 + h2;
+
+      // Body
+      const rows = getFilteredRows();
+      document.getElementById('countBar').textContent = `Mostrando ${rows.length} de ${MATRIZ.length} filas`;
+
+      let bodyHtml = '';
+      rows.forEach(r => {
+        const ipHtml = (r.ip && r.ip !== r.servidor) ? `<div class="sub">${esc(r.ip)}</div>` : '';
+        bodyHtml += `<tr>
+          <td><strong>${esc(r.servidor)}</strong>${ipHtml}<div class="sub">${esc(r.so)}</div></td>`;
+        if (r.resumen === 'SIN_CONEXION' || r.resumen === 'SIN_PHP') {
+          bodyHtml += `<td colspan="${4 + totalCves}" style="color:#4b5563;"><strong>${esc(r.resumen)}:</strong> ${esc(r.motivo)}</td></tr>`;
+          return;
+        }
+        const eolBadge = r.eol ? `<br><span class="badge st-EOL" style="margin-top:3px;">EOL</span>` : '';
+        bodyHtml += `<td><strong>${esc(r.origen)}</strong><div class="sub mono" style="word-break:break-all;">${esc(r.ref)}</div></td>
+          <td style="text-align:center;white-space:nowrap;"><span class="mono" style="background:#eef2ff;color:#3730a3;padding:2px 6px;border-radius:4px;font-weight:700;">${esc(r.version)}</span>${eolBadge}</td>
+          <td class="mono" style="font-size:10px;line-height:1.35;">eag=${esc(r.eag)} feb=${esc(r.feb)}<br>handler=${esc(r.handler)} upload=${esc(r.upload)}<br>fcgi=${esc(r.fcgi)}</td>`;
+        activeBol.forEach(b => {
+          b.cves.forEach(c => {
+            const st = (r.estados && r.estados[c.id]) || 'ND';
+            bodyHtml += `<td style="text-align:center;"><span class="badge st-${esc(st)}">${LABELS[st] || 'N/D'}</span></td>`;
+          });
+        });
+        bodyHtml += `<td style="text-align:center;"><span class="badge st-${esc(r.resumen)}">${esc(r.resumen)}</span></td></tr>`;
+      });
+      document.getElementById('matrixBody').innerHTML = bodyHtml || `<tr><td colspan="${5 + totalCves}" style="text-align:center;padding:20px;color:#6b7280;">Sin resultados para los filtros aplicados.</td></tr>`;
+    }
+
+    function exportFilteredCsv() {
+      const rows = getFilteredRows();
+      const bolFilter = document.getElementById('fBoletin').value;
+      const activeBol = bolFilter === 'ALL' ? BOLETINES : BOLETINES.filter(b => b.id === bolFilter);
+      const clean = v => String(v ?? '').replace(/;/g, ',').replace(/[\r\n]+/g, ' ');
+      const hdr = ['Servidor','IP','SO','Origen','Referencia','Version','EOL','eag','feb','handler','upload','fcgi'];
+      activeBol.forEach(b => b.cves.forEach(c => hdr.push(b.nombre + ' ' + c.id)));
+      hdr.push('Resumen', 'Motivo');
+      const lines = [hdr.join(';')];
+      rows.forEach(r => {
+        const line = [clean(r.servidor), clean(r.ip), clean(r.so), clean(r.origen), clean(r.ref), clean(r.version), r.eol ? 'SI' : 'NO', clean(r.eag), clean(r.feb), clean(r.handler), clean(r.upload), clean(r.fcgi)];
+        activeBol.forEach(b => b.cves.forEach(c => line.push((r.estados && r.estados[c.id]) || 'N/D')));
+        line.push(clean(r.resumen), clean(r.motivo));
+        lines.push(line.join(';'));
+      });
+      const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'tablero_cve_php_filtrado.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    initControls();
+    renderCveSummary();
+    renderMatrix();
+  </script>
+</body>
+</html>

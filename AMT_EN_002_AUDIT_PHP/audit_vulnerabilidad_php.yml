@@ -838,11 +838,12 @@
       run_once: true
 
     # --------------------------------------------------------------------------
-    # 7. GENERACIÓN DE CSV Y ENVÍO DE REPORTE POR CORREO ELECTRÓNICO
+    # 7. GENERACIÓN DE ADJUNTOS (HTML INTERACTIVO + CSV) Y ENVÍO DE CORREO
     # --------------------------------------------------------------------------
-    - name: Definir ruta temporal del archivo CSV
+    - name: Definir rutas temporales de reporte HTML interactivo y CSV
       ansible.builtin.set_fact:
         csv_path: "{{ (lookup('env', 'TMPDIR') or '/tmp') ~ '/reporte_cve_php_' ~ (awx_job_id | default(tower_job_id) | default('manual')) ~ '_' ~ (ansible_date_time.epoch | default('0')) ~ '.csv' }}"
+        html_report_path: "{{ (lookup('env', 'TMPDIR') or '/tmp') ~ '/reporte_cve_php_' ~ (awx_job_id | default(tower_job_id) | default('manual')) ~ '_' ~ (ansible_date_time.epoch | default('0')) ~ '.html' }}"
       delegate_to: localhost
       run_once: true
 
@@ -855,7 +856,22 @@
       ignore_errors: true
       register: csv_result
 
-    - name: Enviar correo institucional con tablero de aplicabilidad y CSV adjunto
+    - name: Generar reporte HTML interactivo adjunto
+      ansible.builtin.template:
+        src: "reporte_interactivo.html.j2"
+        dest: "{{ html_report_path }}"
+      delegate_to: localhost
+      run_once: true
+      ignore_errors: true
+      register: html_result
+
+    - name: Consolidar lista de adjuntos generados
+      ansible.builtin.set_fact:
+        mail_attachments: "{{ ([html_report_path] if (html_result is succeeded) else []) + ([csv_path] if (csv_result is succeeded) else []) }}"
+      delegate_to: localhost
+      run_once: true
+
+    - name: Enviar correo institucional con reporte interactivo HTML y CSV adjuntos
       become: false
       community.general.mail:
         host: "{{ email_host }}"
@@ -866,7 +882,7 @@
         from: "{{ email_from }}"
         to: "{{ email_to }}"
         cc: "{{ email_cc if (email_cc is defined and email_cc | length > 0) else omit }}"
-        attach: "{{ [csv_path] if (csv_result is succeeded) else omit }}"
+        attach: "{{ mail_attachments if (mail_attachments | length > 0) else omit }}"
       delegate_to: localhost
       run_once: true
       when:
@@ -876,10 +892,13 @@
       ignore_errors: true
       register: envio_correo_result
 
-    - name: Eliminar archivo CSV temporal
+    - name: Eliminar archivos temporales de reporte
       ansible.builtin.file:
-        path: "{{ csv_path }}"
+        path: "{{ item }}"
         state: absent
+      loop:
+        - "{{ csv_path }}"
+        - "{{ html_report_path }}"
       delegate_to: localhost
       run_once: true
       ignore_errors: true

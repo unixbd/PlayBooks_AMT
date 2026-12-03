@@ -61,9 +61,10 @@ Para incorporar un nuevo boletín de seguridad sin modificar la lógica del play
 
 ---
 
-### 5. Salida: Correo HTML y CSV Adjunto
+### 5. Salida: Notificación por Correo y Adjuntos (HTML Interactivo + CSV)
 
-* **Correo HTML (`email_template.j2`):** Incluye KPIs globales, tabla de **Resumen por Boletín y CVE** (conteos por estado), leyenda de colores y la **Matriz de Aplicabilidad** agrupada por boletín. Los servidores `SIN_CONEXION` y `SIN_PHP` se muestran en una fila consolidada con su motivo.
+* **Cuerpo del Correo (`email_template.j2`):** Notificación ejecutiva ligera con el encabezado/pie institucional y los 6 KPIs globales, indicando que los reportes completos se encuentran adjuntos (sin incluir la matriz HTML en el cuerpo).
+* **Tablero Interactivo Adjunto (`reporte_interactivo.html.j2`):** Archivo HTML autónomo (sin dependencias externas) para abrir en navegador, con KPIs clicables, resumen por boletín/CVE, filtros dinámicos (búsqueda, boletín, estado, origen, solo EOL), ordenamiento por columnas y exportación de vistas filtradas a CSV.
 * **CSV Adjunto (`matriz_csv.j2`):** Archivo UTF-8 con BOM (`;` como delimitador, compatible con Excel) que contiene una fila por instancia con todas las columnas de servidor, configuración leída, estado textual completo por cada CVE, resumen y motivo.
 
 ---
